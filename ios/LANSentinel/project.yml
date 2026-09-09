@@ -1,0 +1,28 @@
+# XcodeGen spec. Generates LANSentinel.xcodeproj:
+#   brew install xcodegen && xcodegen generate
+#
+# A generated project is used rather than a committed .xcodeproj because the
+# latter is a large binary-ish blob that cannot be reviewed or produced
+# reliably outside macOS.
+name: LANSentinel
+options:
+  bundleIdPrefix: com.lansentinel
+  deploymentTarget:
+    iOS: "16.0"
+
+targets:
+  LANSentinel:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+      - path: Sources/LANSentinelKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.lansentinel.scanner
+        INFOPLIST_FILE: App/Info.plist
+        CODE_SIGN_ENTITLEMENTS: App/LANSentinel.entitlements
+        SWIFT_VERSION: "5.9"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        # Set your team here, or select it in Xcode > Signing & Capabilities.
+        DEVELOPMENT_TEAM: ""

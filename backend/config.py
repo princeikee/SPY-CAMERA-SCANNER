@@ -146,6 +146,37 @@ class Settings:
         default_factory=lambda: _env_list("CORS_ORIGINS", ["http://localhost:3000"])
     )
 
+    # Deployment mode: "local" (runs on the LAN being scanned) or "cloud"
+    # (hosting only). Auto-detected when unset - see `resolve_deployment_mode`.
+    deployment_mode: str = field(
+        default_factory=lambda: os.environ.get("DEPLOYMENT_MODE", "auto").strip().lower()
+    )
+
+    # --- Local scanner agent ---
+    agent_port: int = field(default_factory=lambda: _env_int("AGENT_PORT", 8765))
+    agent_host: str = field(default_factory=lambda: os.environ.get("AGENT_HOST", "127.0.0.1"))
+    agent_state_dir: Path = field(
+        default_factory=lambda: Path(
+            os.environ.get("AGENT_STATE_DIR", Path.home() / ".lan-sentinel")
+        ).expanduser()
+    )
+    # Origins permitted to drive the agent. Anything else is refused, so a
+    # random site the user visits cannot start scans on their network.
+    agent_allowed_origins: List[str] = field(
+        default_factory=lambda: _env_list(
+            "AGENT_ALLOWED_ORIGINS",
+            [
+                "https://spy-camera-scanner-1.onrender.com",
+                "http://localhost:3000",
+                "http://127.0.0.1:3000",
+            ],
+        )
+    )
+    # Hard ceiling on how long one agent scan may run.
+    agent_max_scan_seconds: float = field(
+        default_factory=lambda: _env_float("AGENT_MAX_SCAN_SECONDS", 900.0)
+    )
+
     # Ports
     discovery_ports: List[int] = field(
         default_factory=lambda: [
@@ -166,3 +197,22 @@ class Settings:
 
 
 settings = Settings()
+
+
+# Environment variables set by common PaaS providers. Their presence means the
+# process is running in a datacenter, not on the user's LAN.
+_CLOUD_ENV_MARKERS = (
+    "RENDER", "RENDER_SERVICE_ID", "DYNO", "FLY_APP_NAME", "K_SERVICE",
+    "WEBSITE_INSTANCE_ID", "AWS_EXECUTION_ENV", "KUBERNETES_SERVICE_HOST",
+    "RAILWAY_ENVIRONMENT", "VERCEL",
+)
+
+
+def looks_like_cloud_host() -> bool:
+    """Heuristic: is this process running in a hosting environment?
+
+    Checked before falling back to network shape, because the env markers are
+    unambiguous when present.
+    """
+    return any(os.environ.get(marker) for marker in _CLOUD_ENV_MARKERS)
+

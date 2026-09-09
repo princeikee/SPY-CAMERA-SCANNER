@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDisplayName</key>
+  <string>LAN Sentinel</string>
+  <key>CFBundleShortVersionString</key>
+  <string>1.0.0</string>
+
+  <!-- REQUIRED. Without this key iOS silently denies all local network
+       access and every scan returns zero devices. The text is shown in the
+       permission alert, so it must explain the purpose plainly. -->
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>LAN Sentinel scans the Wi-Fi network you are connected to so it can list the devices on it and identify cameras or surveillance equipment. It never sends your network data anywhere without your action.</string>
+
+  <!-- REQUIRED for Bonjour. iOS only browses service types declared here;
+       anything omitted returns no results with no error. Must stay in sync
+       with BonjourDiscovery.serviceTypes. -->
+  <key>NSBonjourServices</key>
+  <array>
+    <string>_rtsp._tcp</string>
+    <string>_onvif._tcp</string>
+    <string>_axis-video._tcp</string>
+    <string>_http._tcp</string>
+    <string>_https._tcp</string>
+    <string>_ipp._tcp</string>
+    <string>_printer._tcp</string>
+    <string>_pdl-datastream._tcp</string>
+    <string>_smb._tcp</string>
+    <string>_afpovertcp._tcp</string>
+    <string>_airplay._tcp</string>
+    <string>_raop._tcp</string>
+    <string>_googlecast._tcp</string>
+    <string>_hap._tcp</string>
+    <string>_companion-link._tcp</string>
+  </array>
+
+  <!-- Embedded cameras serve plain HTTP on the LAN; allow it for local
+       addresses only, never arbitrary internet hosts. -->
+  <key>NSAppTransportSecurity</key>
+  <dict>
+    <key>NSAllowsLocalNetworking</key>
+    <true/>
+  </dict>
+
+  <key>UILaunchScreen</key>
+  <dict/>
+</dict>
+</plist>

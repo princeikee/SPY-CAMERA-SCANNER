@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- Multicast entitlement.
+       Required for ONVIF WS-Discovery (UDP 3702) and SSDP (UDP 1900).
+       Apple grants this only on request:
+       https://developer.apple.com/contact/request/networking-multicast
+
+       Until it is granted AND added to the provisioning profile, the app
+       still builds and runs - MulticastDiscovery.isAvailable() returns false
+       and those two protocols are reported as unavailable rather than
+       silently returning nothing. Bonjour and TCP scanning are unaffected. -->
+  <key>com.apple.developer.networking.multicast</key>
+  <true/>
+</dict>
+</plist>

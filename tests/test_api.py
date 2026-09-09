@@ -137,6 +137,7 @@ def test_scan_not_found(client):
 
 def test_scan_lifecycle_completes_and_persists(client, monkeypatch):
     """A scan runs, reaches a terminal state, and leaves memory."""
+    import scan_runner
     import server
     from scanner.engine import ScanContext
     from scanner.models import Device
@@ -154,7 +155,7 @@ def test_scan_lifecycle_completes_and_persists(client, monkeypatch):
         )
         return [device], context
 
-    monkeypatch.setattr(server, "run_scan", fake_run_scan)
+    monkeypatch.setattr(scan_runner, "run_scan", fake_run_scan)
 
     response = client.post("/api/scans/start", json={"subnet": "192.168.1.0/30"})
     assert response.status_code == 200
@@ -174,12 +175,13 @@ def test_scan_lifecycle_completes_and_persists(client, monkeypatch):
 
 def test_failed_scan_is_persisted_and_removed_from_memory(client, monkeypatch):
     """Regression: failed scans used to live in active_scans forever."""
+    import scan_runner
     import server
 
     async def failing_scan(*args, **kwargs):
         raise RuntimeError("simulated scanner failure")
 
-    monkeypatch.setattr(server, "run_scan", failing_scan)
+    monkeypatch.setattr(scan_runner, "run_scan", failing_scan)
 
     scan_id = client.post("/api/scans/start", json={"subnet": "192.168.1.0/30"}).json()["id"]
     _wait_for_scan(client, scan_id)
@@ -194,6 +196,7 @@ def test_failed_scan_is_persisted_and_removed_from_memory(client, monkeypatch):
 
 
 def test_scan_can_be_cancelled(client, monkeypatch):
+    import scan_runner
     import server
     from scanner.engine import ScanCancelled
 
@@ -207,7 +210,7 @@ def test_scan_can_be_cancelled(client, monkeypatch):
             await asyncio.sleep(0.02)
         raise AssertionError("scan should have been cancelled")
 
-    monkeypatch.setattr(server, "run_scan", slow_scan)
+    monkeypatch.setattr(scan_runner, "run_scan", slow_scan)
 
     scan_id = client.post("/api/scans/start", json={"subnet": "192.168.1.0/30"}).json()["id"]
 
@@ -221,7 +224,7 @@ def test_scan_can_be_cancelled(client, monkeypatch):
 
 
 def test_concurrent_scan_limit_enforced(client, monkeypatch):
-    import server
+    import scan_runner
     from config import settings
 
     monkeypatch.setattr(settings, "max_concurrent_scans", 1)
@@ -230,7 +233,7 @@ def test_concurrent_scan_limit_enforced(client, monkeypatch):
         await asyncio.sleep(2)
         raise AssertionError("should not finish")
 
-    monkeypatch.setattr(server, "run_scan", slow_scan)
+    monkeypatch.setattr(scan_runner, "run_scan", slow_scan)
 
     first = client.post("/api/scans/start", json={"subnet": "192.168.1.0/30"})
     assert first.status_code == 200
@@ -243,7 +246,7 @@ def test_concurrent_scan_limit_enforced(client, monkeypatch):
 
 def test_device_response_exposes_both_scores(client, monkeypatch):
     """Camera confidence and security risk are separate API fields."""
-    import server
+    import scan_runner
     from scanner.engine import ScanContext
     from scanner.models import Device, DeviceType, DiscoverySource, Evidence, RiskLevel
     import ipaddress
@@ -261,7 +264,7 @@ def test_device_response_exposes_both_scores(client, monkeypatch):
         context = ScanContext(subnet=subnet, network=ipaddress.ip_network("192.168.1.0/30"))
         return [device], context
 
-    monkeypatch.setattr(server, "run_scan", fake_run_scan)
+    monkeypatch.setattr(scan_runner, "run_scan", fake_run_scan)
 
     scan_id = client.post("/api/scans/start", json={"subnet": "192.168.1.0/30"}).json()["id"]
     _wait_for_scan(client, scan_id)

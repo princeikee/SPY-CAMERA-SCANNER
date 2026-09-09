@@ -117,13 +117,14 @@ Copy `frontend/.env.example` to `frontend/.env` if the API is not on
 
 ```bash
 pip install -r backend/requirements-dev.txt
-pytest                 # 115 tests, no network access required
+pytest                 # 142 tests, no network access required
 ```
 
 ## Requirements and platform notes
 
 - **Python 3.10+**, Node 18+.
-- The backend must run on a machine **on the network you want to scan**.
+- Scanning happens in the **local agent** (`backend/agent.py`) or the iOS app,
+  because those run on the network being scanned. The cloud backend stores results.
 - `psutil` is used for interface enumeration; without it the scanner falls
   back to detecting only the primary interface and assumes a /24.
 - **Windows / macOS / Linux** all supported. ARP reading uses `arp -a` on
@@ -169,6 +170,7 @@ useful ones:
 | Method | Route | Purpose |
 |---|---|---|
 | `GET` | `/api/` | Health / version |
+| `GET` | `/api/environment` | Whether this host can scan a LAN, and why not |
 | `GET` | `/api/network` | Detected interfaces, subnet, gateway |
 | `POST` | `/api/scans/start` | Start a scan (`subnet` and `interface` accept `"auto"`) |
 | `GET` | `/api/scans` | Live + historical scans |
@@ -176,6 +178,7 @@ useful ones:
 | `POST` | `/api/scans/{id}/cancel` | Cancel a running scan |
 | `DELETE` | `/api/scans/{id}` | Delete a stored scan |
 | `GET` | `/api/scans/{id}/export` | Full JSON export |
+| `POST` | `/api/scans/import` | Store a scan performed by the local agent or iOS app |
 | `GET` | `/api/devices` | Every device ever seen, with history |
 | `GET` | `/api/stats` | Aggregate counts |
 
@@ -186,7 +189,11 @@ terminal state is persisted and dropped from memory.
 
 ```
 backend/
-  server.py              FastAPI routes and scan lifecycle
+  server.py              Cloud API: sessions, storage, history
+  agent.py               Local scanner agent (loopback HTTP + pairing)
+  scan_runner.py         Shared scan lifecycle used by both
+  environment.py         Cloud vs local deployment detection
+  schemas.py             Response models shared by API and agent
   config.py              All tunables in one place
   db.py                  SQLite access, scans + device history
   scanner/
@@ -198,22 +205,81 @@ backend/
     discovery/           arp, icmp, tcp, onvif, ssdp, mdns, nmap
     fingerprinting/      http, rtsp, oui
     classification/      camera, device, risk
+ios/                     Native iOS companion scanner (see ios/README.md)
 frontend/src/
   pages/Dashboard.jsx    Scan control and results
+  components/ScannerStatus.jsx   Agent connect / pair / install states
+  lib/agent.js           Local agent client (detection, pairing, scanning)
   components/            DeviceTable, DeviceSheet (evidence view)
   lib/detection.js       Shared presentation of the two scores
 tests/                   115 tests, no network required
 ```
 
+## Architecture
+
+A browser cannot enumerate a LAN, and a cloud server is not on your LAN. So the
+scan runs where the network is:
+
+```
+DESKTOP   Website  ──▶  Local Scanner Agent (127.0.0.1)  ──▶  Your LAN
+MOBILE    iOS app  ─────────────────────────────────────▶  Your LAN
+CLOUD     Website  ──▶  Cloud Backend  ──▶  storage / history / reports
+```
+
+The cloud backend never scans your LAN and does not pretend to. Ask it and it
+answers `409` with an explanation; `GET /api/environment` reports whether the
+host it runs on can scan a LAN at all.
+
+### Running the local scanner agent
+
+```bash
+cd backend
+pip install -r requirements.txt
+python agent.py
+```
+
+It binds `127.0.0.1:8765`, prints a pairing code, and keeps its own scan
+history in `~/.lan-sentinel/`. Open the web app, enter the code once, and click
+**Scan My Network**. Results appear in the browser and are relayed to cloud
+history via `POST /api/scans/import`.
+
+Headless single scan, no browser needed:
+
+```bash
+python agent.py --scan auto          # or a specific CIDR
+```
+
+**Agent security model**
+
+* binds loopback only — nothing off-machine can reach it
+* `Origin` allowlist, so a random site you visit cannot drive your scanner
+* a pairing token, so a non-browser client faking an `Origin` still cannot scan
+* private ranges only, bounded concurrency, and a hard scan timeout
+* `Access-Control-Allow-Private-Network: true` for Chrome's Private Network
+  Access preflight
+
+Configure with `AGENT_PORT`, `AGENT_ALLOWED_ORIGINS`, `AGENT_MAX_SCAN_SECONDS`.
+
+**Browser support.** Chrome, Edge and Firefox treat `http://127.0.0.1` as a
+trustworthy origin and allow an HTTPS page to reach it. **Safari blocks this**,
+so the app reports that state explicitly and suggests another browser or
+running the UI locally.
+
+### iOS
+
+A native companion scanner lives in [`ios/`](ios/). Safari cannot scan a LAN,
+so the phone does it: Bonjour discovery and TCP scanning work with only the
+Local Network permission, while ONVIF and SSDP need Apple's multicast
+entitlement. ARP and ICMP are unavailable on iOS at any privilege level, so it
+finds fewer devices than the desktop agent. See [ios/README.md](ios/README.md)
+for the full capability matrix and what is blocked without an Apple Developer
+account.
+
 ## Deploying
 
-A cloud-hosted backend runs in the provider's network, **not yours** — so it
-cannot scan your LAN. Hosting is only useful for the dashboard and history.
+`render.yaml` hosts the dashboard and API. Set `DEPLOYMENT_MODE=cloud` on the
+API service so it correctly reports that it cannot scan a LAN, and set
+`CORS_ORIGINS` to your frontend URL after the first deploy.
 
-For real scanning, run the backend on a machine inside the network you want to
-scan (a laptop, or a Raspberry Pi left on the LAN) and point the frontend at
-it via `REACT_APP_BACKEND_URL`.
-
-`render.yaml` is included for hosting the UI and API, but the scan endpoints
-will only ever see the Render network. Set `CORS_ORIGINS` to your frontend URL
-after the first deploy.
+Users then run the local agent (above) to scan their own network. Their
+results are stored in cloud history through `/api/scans/import`.
