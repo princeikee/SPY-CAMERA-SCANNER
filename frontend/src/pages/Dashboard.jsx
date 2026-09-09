@@ -1,19 +1,29 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { toast } from "sonner";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Crosshair, Devices, VideoCamera, ShieldWarning,
-  ShieldCheck, Play, ArrowsClockwise, Export, Funnel,
+  ShieldCheck, Play, ArrowsClockwise, Export, Funnel, X,
 } from "@phosphor-icons/react";
 import MetricCard from "@/components/MetricCard";
 import DeviceTable from "@/components/DeviceTable";
 import DeviceSheet from "@/components/DeviceSheet";
 import ScanAnimation from "@/components/ScanAnimation";
 import { API_URL } from "@/lib/api";
+import { isCamera } from "@/lib/detection";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem,
   DropdownMenuTrigger, DropdownMenuSeparator, DropdownMenuLabel,
 } from "@/components/ui/dropdown-menu";
+
+const TERMINAL_STATES = ["completed", "failed", "cancelled"];
+
+const FILTERS = [
+  { value: "all", label: "All Devices" },
+  { value: "cameras", label: "Cameras Only" },
+  { value: "high-risk", label: "High Risk" },
+  { value: "safe", label: "Low Risk" },
+];
 
 export default function Dashboard() {
   const [scanning, setScanning] = useState(false);
@@ -23,62 +33,89 @@ export default function Dashboard() {
   const [sheetOpen, setSheetOpen] = useState(false);
   const [stats, setStats] = useState(null);
   const [filter, setFilter] = useState("all");
-  const [subnet, setSubnet] = useState("192.168.1.0/24");
+  const [subnet, setSubnet] = useState("");
+  const [network, setNetwork] = useState(null);
+  const logRef = useRef(null);
 
   const fetchStats = useCallback(async () => {
     try {
       const response = await fetch(`${API_URL}/stats`, { cache: "no-store" });
-      if (!response.ok) {
-        throw new Error(`Stats request failed with ${response.status}`);
-      }
-      const data = await response.json();
-      setStats(data);
+      if (!response.ok) throw new Error(`Stats request failed with ${response.status}`);
+      setStats(await response.json());
     } catch (err) {
       console.error("Failed to fetch stats:", err);
     }
   }, []);
 
+  // Detect the real local network instead of assuming 192.168.1.0/24.
+  const fetchNetwork = useCallback(async () => {
+    try {
+      const response = await fetch(`${API_URL}/network`, { cache: "no-store" });
+      if (!response.ok) throw new Error(`Network probe failed with ${response.status}`);
+      const data = await response.json();
+      setNetwork(data);
+      if (data.detected_subnet) {
+        setSubnet((current) => current || data.detected_subnet);
+      }
+    } catch (err) {
+      console.error("Failed to detect local network:", err);
+    }
+  }, []);
+
   useEffect(() => {
     fetchStats();
-  }, [fetchStats]);
+    fetchNetwork();
+  }, [fetchStats, fetchNetwork]);
+
+  // Keep the live log scrolled to the newest line.
+  useEffect(() => {
+    if (logRef.current) {
+      logRef.current.scrollTop = logRef.current.scrollHeight;
+    }
+  }, [currentScan?.logs?.length]);
 
   useEffect(() => {
     if (!scanning || !currentScan?.id) return undefined;
+
+    let cancelled = false;
 
     const pollScan = async () => {
       try {
         const response = await fetch(`${API_URL}/scans/${currentScan.id}?t=${Date.now()}`, {
           cache: "no-store",
         });
-        if (!response.ok) {
-          throw new Error(`Scan poll failed with ${response.status}`);
-        }
+        if (!response.ok) throw new Error(`Scan poll failed with ${response.status}`);
         const data = await response.json();
+        if (cancelled) return;
+
         setCurrentScan(data);
         setScanProgress(data.progress || 0);
 
+        if (!TERMINAL_STATES.includes(data.status)) return;
+
+        setScanning(false);
+        fetchStats();
+
         if (data.status === "completed") {
-          setScanning(false);
-          fetchStats();
           const cams = data.cameras_found;
           if (cams > 0) {
-            toast.error(`${cams} potential camera${cams > 1 ? "s" : ""} detected!`, {
-              description: "Review flagged devices for suspicious activity.",
+            toast.error(`${cams} likely camera${cams > 1 ? "s" : ""} detected`, {
+              description: "Open a device to see the detection evidence.",
             });
           } else {
-            toast.success("Scan complete - no cameras detected", {
-              description: `${data.total_devices} devices found on network.`,
+            toast.success("Scan complete — no cameras detected", {
+              description: `${data.total_devices} device${data.total_devices === 1 ? "" : "s"} found on the network.`,
             });
           }
-        }
-
-        if (data.status === "failed") {
-          setScanning(false);
+        } else if (data.status === "cancelled") {
+          toast.info("Scan cancelled");
+        } else {
           toast.error("Scan failed", {
-            description: data.logs?.[data.logs.length - 1] || "The backend scan job failed.",
+            description: data.error || data.logs?.[data.logs.length - 1] || "The scan job failed.",
           });
         }
       } catch (err) {
+        if (cancelled) return;
         setScanning(false);
         toast.error("Scan failed", { description: err.message });
       }
@@ -86,7 +123,10 @@ export default function Dashboard() {
 
     pollScan();
     const interval = setInterval(pollScan, 1000);
-    return () => clearInterval(interval);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
   }, [currentScan?.id, fetchStats, scanning]);
 
   const startScan = async () => {
@@ -98,23 +138,34 @@ export default function Dashboard() {
       const response = await fetch(`${API_URL}/scans/start`, {
         method: "POST",
         cache: "no-store",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          subnet,
-          interface: "eth0",
-        }),
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ subnet: subnet || "auto", interface: "auto" }),
       });
-      if (!response.ok) {
-        throw new Error(`Scan request failed with ${response.status}`);
-      }
       const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data?.detail || `Scan request failed with ${response.status}`);
+      }
       setCurrentScan(data);
       setScanProgress(data.progress || 0);
     } catch (err) {
       setScanning(false);
-      toast.error("Scan failed", { description: err.message });
+      toast.error("Could not start scan", { description: err.message });
+    }
+  };
+
+  const cancelScan = async () => {
+    if (!currentScan?.id) return;
+    try {
+      const response = await fetch(`${API_URL}/scans/${currentScan.id}/cancel`, {
+        method: "POST",
+      });
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data?.detail || `Cancel failed with ${response.status}`);
+      }
+      toast.info("Stopping scan…");
+    } catch (err) {
+      toast.error("Could not cancel scan", { description: err.message });
     }
   };
 
@@ -122,9 +173,7 @@ export default function Dashboard() {
     if (!currentScan) return;
     try {
       const response = await fetch(`${API_URL}/scans/${currentScan.id}/export`);
-      if (!response.ok) {
-        throw new Error(`Export request failed with ${response.status}`);
-      }
+      if (!response.ok) throw new Error(`Export request failed with ${response.status}`);
       const data = await response.json();
       const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
       const url = URL.createObjectURL(blob);
@@ -139,57 +188,62 @@ export default function Dashboard() {
     }
   };
 
-  const filteredDevices = currentScan?.devices?.filter((d) => {
-    if (filter === "cameras") return d.device_type.includes("Camera");
-    if (filter === "high-risk") return d.risk_score >= 60;
-    if (filter === "safe") return d.risk_score < 20;
+  const devices = currentScan?.devices || [];
+  const filteredDevices = devices.filter((d) => {
+    if (filter === "cameras") return isCamera(d) || (d.camera_confidence ?? 0) >= 30;
+    if (filter === "high-risk") return ["high", "critical"].includes(d.risk_level) || d.risk_score >= 45;
+    if (filter === "safe") return !["high", "critical"].includes(d.risk_level) && (d.risk_score ?? 0) < 20;
     return true;
-  }) || [];
+  });
 
   const scanMetrics = currentScan
     ? {
         total: currentScan.total_devices,
         cameras: currentScan.cameras_found,
         highRisk: currentScan.high_risk_count,
-        safe: currentScan.total_devices - currentScan.cameras_found,
+        safe: Math.max(currentScan.total_devices - currentScan.high_risk_count, 0),
       }
     : stats
     ? {
-        total: stats.total_devices_found,
+        total: stats.known_devices ?? stats.total_devices_found,
         cameras: stats.total_cameras_found,
         highRisk: stats.total_high_risk,
-        safe: stats.total_devices_found - stats.total_cameras_found,
+        safe: Math.max((stats.known_devices ?? stats.total_devices_found) - stats.total_high_risk, 0),
       }
     : { total: 0, cameras: 0, highRisk: 0, safe: 0 };
 
+  const phaseLabel = currentScan?.logs?.[currentScan.logs.length - 1] || "Starting scan…";
+
   return (
-    <div data-testid="dashboard" className="min-h-screen w-full max-w-7xl mx-auto p-4 md:p-6 lg:p-8">
+    <div data-testid="dashboard" className="mx-auto min-h-screen w-full max-w-7xl p-4 md:p-6 lg:p-8">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-8">
+      <div className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0">
-          <h1 className="font-heading font-black text-2xl sm:text-3xl tracking-tight text-white">
+          <h1 className="font-heading text-2xl font-black tracking-tight text-white sm:text-3xl">
             Network Scanner
           </h1>
-          <p className="text-sm text-[#8A8A8E] mt-1 font-body">
-            Detect hidden cameras & surveillance devices on your network
+          <p className="mt-1 font-body text-sm text-[#8A8A8E]">
+            Discover every device on your network, then identify the cameras
           </p>
         </div>
+
         <div className="flex w-full flex-col gap-3 sm:w-auto sm:flex-row sm:items-center">
-          {/* Subnet input */}
           <label className="flex min-h-11 w-full items-center gap-2 rounded-md border border-white/10 bg-app px-3 py-2 sm:w-auto">
-            <span className="text-xs font-mono text-[#636366]">SUBNET</span>
+            <span className="font-mono text-xs text-[#636366]">SUBNET</span>
             <input
               data-testid="subnet-input"
               type="text"
               value={subnet}
               onChange={(e) => setSubnet(e.target.value)}
+              placeholder={network?.detected_subnet || "detecting…"}
               inputMode="text"
               autoComplete="off"
-              className="min-w-0 flex-1 bg-transparent text-white font-mono text-base sm:w-36 sm:text-sm focus:outline-none"
+              disabled={scanning}
+              className="min-w-0 flex-1 bg-transparent font-mono text-base text-white focus:outline-none disabled:opacity-60 sm:w-36 sm:text-sm"
             />
           </label>
 
-          {currentScan && (
+          {currentScan && !scanning && (
             <button
               data-testid="export-btn"
               onClick={exportScan}
@@ -200,149 +254,124 @@ export default function Dashboard() {
             </button>
           )}
 
-          <button
-            data-testid="start-scan-btn"
-            onClick={startScan}
-            disabled={scanning}
-            className={`flex min-h-11 w-full items-center justify-center gap-2 rounded-md px-6 py-2.5 text-sm font-bold transition-all sm:w-auto ${
-              scanning
-                ? "bg-scan/20 text-scan cursor-wait animate-glow-pulse"
-                : "bg-scan text-white hover:bg-[#0056B3]"
-            }`}
-          >
-            {scanning ? (
-              <>
-                <ArrowsClockwise size={18} weight="bold" className="animate-spin" />
-                Scanning...
-              </>
-            ) : (
-              <>
-                <Play size={18} weight="fill" />
-                Start Scan
-              </>
-            )}
-          </button>
+          {scanning ? (
+            <button
+              data-testid="cancel-scan-btn"
+              onClick={cancelScan}
+              className="flex min-h-11 w-full items-center justify-center gap-2 rounded-md border border-danger/40 bg-danger/10 px-6 py-2.5 text-sm font-bold text-danger transition-colors hover:bg-danger/20 sm:w-auto"
+            >
+              <X size={18} weight="bold" />
+              Stop Scan
+            </button>
+          ) : (
+            <button
+              data-testid="start-scan-btn"
+              onClick={startScan}
+              className="flex min-h-11 w-full items-center justify-center gap-2 rounded-md bg-scan px-6 py-2.5 text-sm font-bold text-white transition-all hover:bg-[#0056B3] sm:w-auto"
+            >
+              <Play size={18} weight="fill" />
+              Start Scan
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Scan Animation (during scan) */}
+      {/* Scan in progress */}
       <AnimatePresence>
         {scanning && (
           <motion.div
             initial={{ opacity: 0, scale: 0.95 }}
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0, scale: 0.95 }}
-            className="flex flex-col items-center justify-center rounded-lg border border-white/10 bg-surface px-4 py-10 mb-8 sm:py-16"
+            className="mb-8 flex flex-col items-center justify-center rounded-lg border border-white/10 bg-surface px-4 py-10 sm:py-16"
           >
             <ScanAnimation progress={scanProgress} />
-            <p className="text-center text-sm text-[#8A8A8E] mt-12 font-mono break-all">
-              Scanning network {subnet}...
+
+            <p className="mt-12 break-all text-center font-mono text-sm text-[#8A8A8E]">
+              Scanning {currentScan?.subnet || subnet}
             </p>
-            <p className="text-center text-xs text-[#636366] mt-1 font-mono">
-              {currentScan?.scan_engine === "nmap"
-                ? "Running nmap service detection..."
-                : "Probing ports and collecting live fingerprints..."}
+            <p className="mt-1 flex items-center gap-2 text-center font-mono text-xs text-[#636366]">
+              <ArrowsClockwise size={12} weight="bold" className="animate-spin" />
+              {phaseLabel}
             </p>
-            <div className="w-full max-w-2xl mt-8 border border-white/10 bg-app/80 rounded-lg overflow-hidden">
-              <div className="px-4 py-2 border-b border-white/10 text-xs font-mono uppercase tracking-[0.2em] text-[#8A8A8E]">
-                Live Scan Logs
+
+            <div className="mt-8 w-full max-w-2xl overflow-hidden rounded-lg border border-white/10 bg-app/80">
+              <div className="border-b border-white/10 px-4 py-2 font-mono text-xs uppercase tracking-[0.2em] text-[#8A8A8E]">
+                Live Scan Log
               </div>
-              <div className="max-h-56 overflow-y-auto px-4 py-3 space-y-2 text-left">
-                {(currentScan?.logs?.length ? currentScan.logs : ["Waiting for first backend event..."]).map((line, index) => (
-                  <div key={`${line}-${index}`} className="text-xs font-mono text-[#C7C7CC] break-words">
-                    {line}
-                  </div>
-                ))}
+              <div ref={logRef} className="max-h-56 space-y-2 overflow-y-auto px-4 py-3 text-left">
+                {(currentScan?.logs?.length ? currentScan.logs : ["Waiting for first backend event…"]).map(
+                  (line, index) => (
+                    <div key={`${line}-${index}`} className="break-words font-mono text-xs text-[#C7C7CC]">
+                      {line}
+                    </div>
+                  )
+                )}
               </div>
             </div>
           </motion.div>
         )}
       </AnimatePresence>
 
-      {/* Metrics Grid */}
+      {/* Metrics */}
       {!scanning && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-          <MetricCard
-            icon={Devices}
-            label="Devices Found"
-            value={scanMetrics.total}
-            color="scan"
-            delay={0}
-            testId="metric-devices"
-          />
-          <MetricCard
-            icon={VideoCamera}
-            label="Cameras Detected"
-            value={scanMetrics.cameras}
-            color="danger"
-            delay={0.1}
-            testId="metric-cameras"
-          />
-          <MetricCard
-            icon={ShieldWarning}
-            label="High Risk"
-            value={scanMetrics.highRisk}
-            color="warning"
-            delay={0.2}
-            testId="metric-high-risk"
-          />
-          <MetricCard
-            icon={ShieldCheck}
-            label="Safe Devices"
-            value={scanMetrics.safe}
-            color="safe"
-            delay={0.3}
-            testId="metric-safe"
-          />
+        <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <MetricCard icon={Devices} label="Devices Found" value={scanMetrics.total} color="scan" delay={0} testId="metric-devices" />
+          <MetricCard icon={VideoCamera} label="Cameras Detected" value={scanMetrics.cameras} color="danger" delay={0.1} testId="metric-cameras" />
+          <MetricCard icon={ShieldWarning} label="High Risk" value={scanMetrics.highRisk} color="warning" delay={0.2} testId="metric-high-risk" />
+          <MetricCard icon={ShieldCheck} label="Low Risk" value={scanMetrics.safe} color="safe" delay={0.3} testId="metric-safe" />
         </div>
       )}
 
-      {/* Device List */}
+      {/* Capability notice - never pretend a protocol ran when it could not */}
+      {!scanning && currentScan?.capabilities?.some((c) => !c.available) && (
+        <div className="mb-6 rounded-lg border border-white/10 bg-surface p-3">
+          <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-[#636366]">
+            Unavailable on this host
+          </p>
+          <p className="mt-1 text-xs text-[#8A8A8E]">
+            {currentScan.capabilities
+              .filter((c) => !c.available)
+              .map((c) => `${c.name} (${c.detail})`)
+              .join(" · ")}
+          </p>
+        </div>
+      )}
+
+      {/* Device list */}
       {!scanning && currentScan && (
         <div>
-          {/* Table Header */}
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-4">
-            <h2 className="font-heading font-bold text-lg text-white">
-              Discovered Devices
-            </h2>
-            <div className="flex items-center gap-2">
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <button
-                    data-testid="filter-dropdown"
-                    className="flex min-h-11 w-full items-center justify-center gap-2 rounded-md border border-white/10 bg-transparent px-3 py-2 text-xs font-mono uppercase tracking-wider text-[#8A8A8E] transition-colors hover:border-white/20 hover:text-white sm:w-auto"
+          <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <h2 className="font-heading text-lg font-bold text-white">Discovered Devices</h2>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  data-testid="filter-dropdown"
+                  className="flex min-h-11 w-full items-center justify-center gap-2 rounded-md border border-white/10 bg-transparent px-3 py-2 font-mono text-xs uppercase tracking-wider text-[#8A8A8E] transition-colors hover:border-white/20 hover:text-white sm:w-auto"
+                >
+                  <Funnel size={14} weight="duotone" />
+                  {FILTERS.find((f) => f.value === filter)?.label}
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent className="border border-white/10 bg-surface text-white">
+                <DropdownMenuLabel className="font-mono text-xs uppercase tracking-wider text-[#636366]">
+                  Filter Devices
+                </DropdownMenuLabel>
+                <DropdownMenuSeparator className="bg-white/10" />
+                {FILTERS.map((f) => (
+                  <DropdownMenuItem
+                    key={f.value}
+                    data-testid={`filter-${f.value}`}
+                    onClick={() => setFilter(f.value)}
+                    className={`cursor-pointer text-sm hover:bg-white/5 hover:text-white ${
+                      filter === f.value ? "text-scan" : "text-[#8A8A8E]"
+                    }`}
                   >
-                    <Funnel size={14} weight="duotone" />
-                    {filter === "all" ? "All Devices" :
-                     filter === "cameras" ? "Cameras Only" :
-                     filter === "high-risk" ? "High Risk" : "Safe Only"}
-                  </button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent className="bg-surface border border-white/10 text-white">
-                  <DropdownMenuLabel className="text-xs font-mono text-[#636366] uppercase tracking-wider">
-                    Filter Devices
-                  </DropdownMenuLabel>
-                  <DropdownMenuSeparator className="bg-white/10" />
-                  {[
-                    { value: "all", label: "All Devices" },
-                    { value: "cameras", label: "Cameras Only" },
-                    { value: "high-risk", label: "High Risk" },
-                    { value: "safe", label: "Safe Only" },
-                  ].map((f) => (
-                    <DropdownMenuItem
-                      key={f.value}
-                      data-testid={`filter-${f.value}`}
-                      onClick={() => setFilter(f.value)}
-                      className={`text-sm cursor-pointer ${
-                        filter === f.value ? "text-scan" : "text-[#8A8A8E]"
-                      } hover:text-white hover:bg-white/5`}
-                    >
-                      {f.label}
-                    </DropdownMenuItem>
-                  ))}
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </div>
+                    {f.label}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
 
           <DeviceTable
@@ -353,30 +382,38 @@ export default function Dashboard() {
             }}
           />
 
-          <div className="mt-3 text-xs font-mono text-[#636366] text-right">
-            Showing {filteredDevices.length} of {currentScan.total_devices} devices
+          {filteredDevices.length === 0 && devices.length > 0 && (
+            <p className="rounded-lg border border-white/10 bg-surface p-6 text-center text-sm text-[#8A8A8E]">
+              No devices match this filter.
+            </p>
+          )}
+
+          <div className="mt-3 text-right font-mono text-xs text-[#636366]">
+            Showing {filteredDevices.length} of {devices.length} devices
           </div>
         </div>
       )}
 
-      {/* Empty State */}
+      {/* Empty state */}
       {!scanning && !currentScan && (
         <motion.div
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
-          className="flex flex-col items-center justify-center py-20 border border-white/10 bg-surface rounded-lg"
+          className="flex flex-col items-center justify-center rounded-lg border border-white/10 bg-surface py-20"
         >
-          <img
-            src="https://static.prod-images.emergentagent.com/jobs/c7245c82-ccf9-4bf2-bf49-04a3b6415698/images/643b1bc210ba1956c7b2c9a131875eeeb22cea576158a57a7f228a0149b35908.png"
-            alt="Scanner"
-            className="w-32 h-32 opacity-60 mb-6"
-          />
-          <h3 className="font-heading font-bold text-xl text-white mb-2">
-            Ready to Scan
-          </h3>
-          <p className="text-sm text-[#8A8A8E] mb-6 text-center max-w-sm">
-            Click "Start Scan" to discover all devices on your network and detect potential hidden cameras.
+          <div className="mb-6 flex h-20 w-20 items-center justify-center rounded-full border border-scan/20 bg-scan/10">
+            <Crosshair size={36} weight="duotone" className="text-scan" />
+          </div>
+          <h3 className="mb-2 font-heading text-xl font-bold text-white">Ready to Scan</h3>
+          <p className="mb-2 max-w-sm text-center text-sm text-[#8A8A8E]">
+            Discover every device on your network and identify potential cameras.
           </p>
+          {network?.detected_subnet && (
+            <p className="mb-6 font-mono text-xs text-[#636366]">
+              Detected network: {network.detected_subnet}
+              {network.default_interface ? ` on ${network.default_interface}` : ""}
+            </p>
+          )}
           <button
             data-testid="empty-state-scan-btn"
             onClick={startScan}
@@ -388,12 +425,7 @@ export default function Dashboard() {
         </motion.div>
       )}
 
-      {/* Device Sheet */}
-      <DeviceSheet
-        device={selectedDevice}
-        open={sheetOpen}
-        onClose={() => setSheetOpen(false)}
-      />
+      <DeviceSheet device={selectedDevice} open={sheetOpen} onClose={() => setSheetOpen(false)} />
     </div>
   );
 }

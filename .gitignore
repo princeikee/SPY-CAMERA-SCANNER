@@ -87,7 +87,27 @@ frontend/node_modules/.cache/default-development/5.pack
 .env
 .env.*
 *.env
+!.env.example
+!**/.env.example
 credentials.json
 *.pem
 *.key
 .credentials
+
+# Scan databases (contain real network information - never commit)
+*.db
+*.sqlite
+*.sqlite3
+spy_scanner.db
+
+# Environment files with real values
+.env
+backend/.env
+frontend/.env
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/

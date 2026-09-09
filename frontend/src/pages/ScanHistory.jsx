@@ -7,6 +7,7 @@ import {
 } from "@phosphor-icons/react";
 import { Badge } from "@/components/ui/badge";
 import { API_URL } from "@/lib/api";
+import { cameraConfidenceLevel, deviceTypeStyle, riskLevelStyle } from "@/lib/detection";
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription,
   DialogFooter,
@@ -224,20 +225,22 @@ export default function ScanHistory() {
                               <span className="text-xs text-[#8A8A8E]">{d.vendor}</span>
                             </div>
                             <div className="flex items-center justify-between gap-3 sm:justify-end">
-                              <Badge className={`rounded-sm text-[10px] px-1.5 py-0 font-mono ${
-                                d.device_type.includes("Camera")
-                                  ? "bg-danger/20 border border-danger/50 text-danger"
-                                  : "bg-white/5 border border-white/10 text-[#8A8A8E]"
-                              }`}>
+                              <Badge className={`rounded-sm text-[10px] px-1.5 py-0 font-mono ${deviceTypeStyle(d.device_type)}`}>
                                 {d.device_type}
                               </Badge>
-                              <span className={`font-mono text-xs font-bold ${
-                                d.risk_score >= 70 ? "text-danger" :
-                                d.risk_score >= 40 ? "text-[#FF9500]" :
-                                d.risk_score >= 20 ? "text-warning" : "text-safe"
-                              }`}>
-                                {d.risk_score}
+                              {/* Camera confidence and security risk stay visually separate. */}
+                              <span
+                                className={`font-mono text-xs font-bold ${cameraConfidenceLevel(d.camera_confidence ?? 0).text}`}
+                                title="Camera confidence"
+                              >
+                                {d.camera_confidence ?? 0}%
                               </span>
+                              <Badge
+                                className={`rounded-sm border px-1.5 py-0 font-mono text-[10px] ${riskLevelStyle(d.risk_level, d.risk_score).chip}`}
+                                title="Security risk"
+                              >
+                                {riskLevelStyle(d.risk_level, d.risk_score).label}
+                              </Badge>
                             </div>
                           </div>
                         ))}

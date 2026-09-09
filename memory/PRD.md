@@ -1,56 +1,62 @@
 # SpyCam Scanner - PRD
 
-## Original Problem Statement
-Build a spy camera scanner / network spy camera detector - a cybersecurity tool to detect potential IP cameras and surveillance devices on a local network using legitimate network scanning techniques.
+## Problem Statement
+A LAN scanner that discovers every device on a local network and identifies
+which of them are cameras or surveillance devices, using legitimate passive
+network techniques — and explains its reasoning rather than asserting a verdict.
 
 ## Architecture
-- **Frontend**: React 19 + Tailwind CSS + Shadcn/UI + Framer Motion + Phosphor Icons
-- **Backend**: FastAPI (Python) + Motor (async MongoDB)
-- **Database**: MongoDB
-- **Design Theme**: Dark tactical "Control Room" aesthetic (Chivo/IBM Plex Sans/JetBrains Mono fonts)
+- **Frontend**: React 18 + Tailwind + Shadcn/UI + Framer Motion + Phosphor Icons
+- **Backend**: FastAPI (Python), async scanner package
+- **Database**: SQLite (`scans` + `devices` tables)
+- **Design Theme**: Dark tactical "Control Room" (Chivo / IBM Plex Sans / JetBrains Mono)
 
 ## User Personas
-- Cybersecurity professionals performing network audits
-- Privacy-conscious users checking for hidden cameras in Airbnb/hotels
-- IT administrators monitoring network devices
+- Privacy-conscious users checking an Airbnb or hotel room
+- IT administrators auditing devices on a network
+- Security learners wanting an explainable scanner
 
-## Core Requirements
-1. Network Discovery - Scan subnet for connected devices
-2. Camera Detection - Identify potential cameras via port analysis and MAC vendor matching
-3. Risk Scoring - 0-100 risk score based on open ports, vendor, behavior
-4. Scan History - Store and retrieve past scan results
-5. Export - Download scan results as JSON
+## Core Principles
+1. **Discovery is never gated on camera-ness.** The scanner answers "what is on
+   my LAN?" and "which of those is a camera?" independently. A device with 0%
+   camera confidence still appears in the results.
+2. **Camera confidence and security risk are separate scores.** An insecure
+   router is high risk and not a camera.
+3. **Nothing is faked.** Every result traces to a real protocol observation. If
+   a capability is unavailable on the host, it is reported as unavailable.
+4. **Passive only.** No credential testing, exploitation, or auth bypass.
 
-## What's Been Implemented (April 16, 2026)
-- Full backend API with scan creation, history, stats, export, deletion
-- Simulated network scanning with realistic device generation (routers, phones, cameras, etc.)
-- Camera detection logic: RTSP(554)=+40, Web ports=+20, MAC vendor=+20, Camera ports=+20
-- Dashboard with metrics cards, scan animation, device table, filter dropdown
-- Device details side sheet with full port analysis and risk factors
-- Scan history page with view/export/delete functionality
-- Dark tactical UI with Chivo/IBM Plex Sans/JetBrains Mono typography
-- Color-coded risk levels (Critical/High/Medium/Low)
-- Responsive design
+## Detection Signals
+| Signal | Weight | Source |
+|---|---|---|
+| ONVIF `NetworkVideoTransmitter` | 0.95 | WS-Discovery UDP 3702 |
+| `/onvif/device_service` present | 0.80 | HTTP probe |
+| ONVIF vendor scope | 0.75 | WS-Discovery |
+| HTTP/RTSP vendor fingerprint | 0.70–0.75 | Banner, title, Digest realm |
+| mDNS `_rtsp._tcp` / SSDP camera type | 0.60–0.80 | Multicast discovery |
+| RTSP service confirmed | 0.60 | OPTIONS |
+| Camera-vendor MAC OUI | 0.60 | ARP + OUI table |
+| Camera-associated port open | 0.15–0.25 | TCP |
 
-## Prioritized Backlog
-### P0 (Done)
-- [x] Network scanning simulation
-- [x] Device detection & classification
-- [x] Risk scoring system
-- [x] Dashboard with metrics
-- [x] Device table with filtering
-- [x] Scan history CRUD
-- [x] Export to JSON
+Combined with noisy-OR, damped by positive non-camera identification
+(printer/router/NAS/gateway).
 
-### P1 (Next)
-- [ ] Real network scanning with python-nmap (for self-hosted deployments)
-- [ ] Continuous monitoring mode (--watch)
-- [ ] CSV export format
-- [ ] RTSP stream preview attempt
+## Implemented
+- Unified discovery pipeline: ARP, ICMP, TCP, ONVIF, SSDP, mDNS, optional nmap
+- Device correlation across all sources (MAC-primary, IP fallback)
+- Separate camera confidence and security risk scoring
+- Device type classification: IP Camera, DVR/NVR, Router, Access Point,
+  Computer, Phone, Printer, NAS, IoT Device, Unknown
+- Persistent device history (`first_seen`, `last_seen`, sighting count)
+- Scan lifecycle with cancellation; phase-based real progress
+- Local subnet/interface auto-detection; private-range-only validation
+- Bounded concurrency, retries, real port-state classification
+- Evidence-driven UI with the two scores visually separated
+- 115 tests, no network access required
 
-### P2 (Future)
-- [ ] MAC vendor lookup via online API
-- [ ] "New device detected" alerts
-- [ ] Network topology visualization
-- [ ] Scheduled auto-scans
-- [ ] Email notifications for high-risk devices
+## Backlog
+- [ ] CSV export alongside JSON
+- [ ] "New device appeared" alerting off the devices table
+- [ ] Continuous monitoring / scheduled scans
+- [ ] Larger OUI dataset (currently a curated table)
+- [ ] IPv6 discovery

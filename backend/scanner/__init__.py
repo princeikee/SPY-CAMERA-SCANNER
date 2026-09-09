@@ -1,0 +1,1 @@
+"""SpyCam scanner package."""
