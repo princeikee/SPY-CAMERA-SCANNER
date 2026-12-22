@@ -51,7 +51,12 @@ from scanner.capabilities import detect_capabilities  # noqa: E402
 from schemas import NetworkInfoOut, ScanOut, ScanStartRequest  # noqa: E402
 
 AGENT_NAME = "LAN Sentinel Scanner"
-AGENT_VERSION = "1.0.0"
+AGENT_VERSION = "1.1.0"
+# Shown in the startup banner so a user who double-clicked the exe knows where
+# to go next. Must also be in AGENT_ALLOWED_ORIGINS for pairing to work.
+WEB_APP_URL = os.environ.get("WEB_APP_URL", "https://spy-camera-scanner-1.onrender.com")
+# True when running as the packaged Windows executable (PyInstaller).
+FROZEN = bool(getattr(sys, "frozen", False))
 # Ports the website probes, in order. Keeping this list short keeps detection
 # fast; the agent falls forward through them if one is taken.
 CANDIDATE_PORTS = [8765, 8766, 8767]
@@ -422,7 +427,8 @@ def _banner(host: str, port: int, code: str) -> str:
         row(f"Listening on   http://{host}:{port}"),
         row(f"Pairing code   {code}"),
         row(),
-        row("1. Open the LAN Sentinel web app"),
+        row("1. Open the LAN Sentinel web app:"),
+        row(f"   {WEB_APP_URL}"),
         row("2. Enter the pairing code shown above"),
         row('3. Click "Scan My Network"'),
         row(),
@@ -531,5 +537,31 @@ def _run_once(subnet: str) -> int:
     return asyncio.run(run())
 
 
+def _run_cli() -> int:
+    """Entry point that keeps a double-clicked exe's window readable on failure.
+
+    A packaged exe launched from Explorer gets its own console, which closes the
+    instant the process exits - so an error such as "port in use" would flash
+    and vanish. When frozen, hold the window open until the user has read it.
+    """
+    try:
+        code = main()
+    except SystemExit as exc:
+        code = exc.code
+        if isinstance(code, str):
+            _safe_print(f"\n{code}")
+            code = 1
+    except Exception:  # noqa: BLE001 - last-resort report for the end user
+        logger.exception("The scanner stopped unexpectedly")
+        code = 1
+
+    if FROZEN and code:
+        try:
+            input("\nPress Enter to close this window...")
+        except (EOFError, KeyboardInterrupt):
+            pass
+    return code or 0
+
+
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(_run_cli())

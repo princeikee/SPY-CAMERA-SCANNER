@@ -4,7 +4,7 @@ import {
   CheckCircle, Warning, Copy, ArrowsClockwise, Terminal,
   DownloadSimple, Cloud, Plugs, Info,
 } from "@phosphor-icons/react";
-import { AGENT_STATE, DOWNLOAD } from "@/lib/agent";
+import { AGENT_STATE, DOWNLOAD, isWindows } from "@/lib/agent";
 
 function Panel({ children, tone = "neutral", testId }) {
   const tones = {
@@ -139,7 +139,7 @@ function Pairing({ port, onPair, error, busy }) {
         </span>
       </div>
       <p className="mt-2 max-w-2xl text-sm leading-relaxed text-[#8A8A8E]">
-        The scanner is running on port {port}. Enter the pairing code shown in its terminal
+        The scanner is running on port {port}. Enter the pairing code shown in the scanner
         window to authorise this site. This stops any other website from using your scanner.
       </p>
 
@@ -183,6 +183,7 @@ function Pairing({ port, onPair, error, busy }) {
 /** Not running (or blocked): explain, don't imply the product is broken. */
 function Unavailable({ state, environment, onRetry, checking }) {
   const blocked = state === AGENT_STATE.BLOCKED;
+  const windows = isWindows();
 
   return (
     <Panel testId="scanner-required">
@@ -198,8 +199,8 @@ function Unavailable({ state, environment, onRetry, checking }) {
 
       <p className="mt-2 max-w-2xl text-sm leading-relaxed text-[#8A8A8E]">
         This website can display and manage scans, but your browser cannot directly inspect
-        devices on your Wi-Fi network. Run the LAN Sentinel Scanner locally to enable full
-        network discovery.
+        devices on your Wi-Fi network. Run the small LAN Sentinel Scanner on this computer to
+        enable full network discovery.
       </p>
 
       <div className="mt-3 flex items-start gap-2 rounded-md border border-white/10 bg-app p-3">
@@ -226,55 +227,122 @@ function Unavailable({ state, environment, onRetry, checking }) {
         </p>
       </div>
 
-      <div className="mt-4">
-        <div className="mb-2 flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.16em] text-[#636366]">
-          <Terminal size={12} weight="duotone" />
-          Start the scanner
-        </div>
-        <ol className="space-y-2.5">
-          {[
-            { text: "Clone or download the project", cmd: `git clone ${DOWNLOAD.repo}` },
-            { text: "Install the scanner dependencies", cmd: "pip install -r backend/requirements.txt" },
-            { text: "Run the scanner and keep the window open", cmd: DOWNLOAD.command },
-          ].map((step, index) => (
-            <li key={step.cmd} className="flex gap-3">
-              <span className="mt-1.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-white/15 font-mono text-[10px] text-[#8A8A8E]">
-                {index + 1}
-              </span>
-              <div className="min-w-0 flex-1">
-                <p className="mb-1.5 text-xs text-[#C7C7CC]">{step.text}</p>
-                <CopyableCommand command={step.cmd} />
-              </div>
-            </li>
-          ))}
-        </ol>
-        <p className="mt-3 text-xs text-[#636366]">
-          The scanner prints a pairing code. Enter it here once and this browser stays paired.
-        </p>
-      </div>
+      {windows ? <WindowsSteps /> : <SourceSteps />}
 
       <div className="mt-4 flex flex-col gap-2 sm:flex-row">
+        {windows && (
+          <a
+            data-testid="download-scanner-btn"
+            href={DOWNLOAD.windowsExe}
+            download={DOWNLOAD.windowsExeName}
+            className="flex min-h-11 items-center justify-center gap-2 rounded-md bg-scan px-5 text-sm font-bold text-white transition-colors hover:bg-[#0056B3]"
+          >
+            <DownloadSimple size={17} weight="bold" />
+            Download Scanner for Windows
+          </a>
+        )}
         <button
           data-testid="recheck-scanner-btn"
           type="button"
           onClick={onRetry}
           disabled={checking}
-          className="flex min-h-11 items-center justify-center gap-2 rounded-md bg-scan px-5 text-sm font-bold text-white transition-colors hover:bg-[#0056B3] disabled:opacity-60"
+          className={
+            windows
+              ? "flex min-h-11 items-center justify-center gap-2 rounded-md border border-white/15 px-5 text-sm font-medium text-[#C7C7CC] transition-colors hover:border-white/30 hover:text-white disabled:opacity-60"
+              : "flex min-h-11 items-center justify-center gap-2 rounded-md bg-scan px-5 text-sm font-bold text-white transition-colors hover:bg-[#0056B3] disabled:opacity-60"
+          }
         >
           <ArrowsClockwise size={16} weight="bold" className={checking ? "animate-spin" : ""} />
           {checking ? "Checking…" : "I've started the scanner"}
         </button>
-        <a
-          href={DOWNLOAD.repo}
-          target="_blank"
-          rel="noreferrer noopener"
-          className="flex min-h-11 items-center justify-center gap-2 rounded-md border border-white/15 px-5 text-sm font-medium text-[#C7C7CC] transition-colors hover:border-white/30 hover:text-white"
-        >
-          <DownloadSimple size={16} weight="duotone" />
-          Get the scanner
-        </a>
       </div>
+
+      {windows ? (
+        <details className="mt-4 text-xs text-[#636366]">
+          <summary className="cursor-pointer select-none hover:text-[#8A8A8E]">
+            On macOS or Linux, or prefer running from source?
+          </summary>
+          <div className="mt-3">
+            <SourceSteps />
+          </div>
+        </details>
+      ) : (
+        <p className="mt-4 text-xs text-[#636366]">
+          On Windows?{" "}
+          <a href={DOWNLOAD.windowsExe} className="text-scan underline-offset-2 hover:underline">
+            Download the ready-to-run scanner
+          </a>{" "}
+          instead.
+        </p>
+      )}
     </Panel>
+  );
+}
+
+function StepList({ steps }) {
+  return (
+    <ol className="space-y-2.5">
+      {steps.map((step, index) => (
+        <li key={step.text} className="flex gap-3">
+          <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-white/15 font-mono text-[10px] text-[#8A8A8E]">
+            {index + 1}
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="text-xs leading-relaxed text-[#C7C7CC]">{step.text}</p>
+            {step.note && <p className="mt-1 text-xs leading-relaxed text-[#636366]">{step.note}</p>}
+            {step.cmd && (
+              <div className="mt-1.5">
+                <CopyableCommand command={step.cmd} />
+              </div>
+            )}
+          </div>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+/** Windows: one download, no Python or terminal needed. */
+function WindowsSteps() {
+  return (
+    <div className="mt-4">
+      <div className="mb-2 flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.16em] text-[#636366]">
+        <DownloadSimple size={12} weight="duotone" />
+        Set up in under a minute
+      </div>
+      <StepList
+        steps={[
+          { text: "Download the scanner below. Nothing else needs installing." },
+          {
+            text: `Open ${DOWNLOAD.windowsExeName} and keep its window open while you scan.`,
+            note: 'If Windows shows "Windows protected your PC", click More info, then Run anyway. The scanner is new and not yet code-signed.',
+          },
+          { text: "Enter the pairing code it shows. This browser stays paired after that." },
+        ]}
+      />
+    </div>
+  );
+}
+
+/** Everything else: run the agent with Python. */
+function SourceSteps() {
+  return (
+    <div className="mt-4">
+      <div className="mb-2 flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.16em] text-[#636366]">
+        <Terminal size={12} weight="duotone" />
+        Run the scanner from source (Python 3.10+)
+      </div>
+      <StepList
+        steps={[
+          { text: "Clone the project", cmd: `git clone ${DOWNLOAD.repo}` },
+          { text: "Install the scanner dependencies", cmd: "pip install -r backend/requirements.txt" },
+          { text: "Run the scanner and keep the window open", cmd: DOWNLOAD.command },
+        ]}
+      />
+      <p className="mt-3 text-xs text-[#636366]">
+        The scanner prints a pairing code. Enter it here once and this browser stays paired.
+      </p>
+    </div>
   );
 }
 

@@ -1,0 +1,4 @@
+-r requirements.txt
+
+# Packages the local scanner agent as a Windows exe (see lan_sentinel.spec).
+pyinstaller>=6.10

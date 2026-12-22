@@ -316,3 +316,53 @@ def _wait(client, module, scan_id, headers, attempts: int = 200) -> None:
         client.get(f"/agent/scans/{scan_id}", headers=headers)
         time.sleep(0.05)
     raise AssertionError("scan never finished")
+
+
+# ---------------------------------------------------------------------------
+# Packaged-exe entry point
+# ---------------------------------------------------------------------------
+
+def test_cli_failure_holds_window_when_frozen(monkeypatch):
+    """A double-clicked exe must not close before the user can read the error."""
+    import agent as agent_module
+
+    prompts = []
+
+    def fail(argv=None):
+        raise SystemExit("None of the scanner ports are free.")
+
+    monkeypatch.setattr(agent_module, "main", fail)
+    monkeypatch.setattr(agent_module, "FROZEN", True)
+    monkeypatch.setattr("builtins.input", lambda prompt="": prompts.append(prompt))
+
+    assert agent_module._run_cli() == 1
+    assert len(prompts) == 1
+
+
+def test_cli_does_not_prompt_from_source_or_on_success(monkeypatch):
+    import agent as agent_module
+
+    def no_input(prompt=""):
+        raise AssertionError("must not wait for input")
+
+    monkeypatch.setattr("builtins.input", no_input)
+
+    monkeypatch.setattr(agent_module, "FROZEN", False)
+    monkeypatch.setattr(agent_module, "main", lambda argv=None: 1)
+    assert agent_module._run_cli() == 1
+
+    monkeypatch.setattr(agent_module, "FROZEN", True)
+    monkeypatch.setattr(agent_module, "main", lambda argv=None: 0)
+    assert agent_module._run_cli() == 0
+
+
+def test_cli_survives_closed_stdin_when_frozen(monkeypatch):
+    import agent as agent_module
+
+    def eof(prompt=""):
+        raise EOFError
+
+    monkeypatch.setattr(agent_module, "FROZEN", True)
+    monkeypatch.setattr(agent_module, "main", lambda argv=None: 2)
+    monkeypatch.setattr("builtins.input", eof)
+    assert agent_module._run_cli() == 2

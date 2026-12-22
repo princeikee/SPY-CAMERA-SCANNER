@@ -1,0 +1,89 @@
+# Builds the local scanner agent as a single Windows exe and publishes it to a
+# fixed "scanner-latest" release, which the website's download button links to:
+#   https://github.com/<owner>/<repo>/releases/download/scanner-latest/LANSentinelScanner.exe
+name: Build Windows scanner
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "backend/**"
+      - ".github/workflows/build-agent.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-agent
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-dev.txt
+            backend/requirements-build.txt
+
+      - name: Install dependencies
+        run: pip install -r backend/requirements-build.txt -r backend/requirements-dev.txt
+
+      - name: Run tests
+        run: pytest -q
+
+      - name: Build exe
+        working-directory: backend
+        run: pyinstaller lan_sentinel.spec --noconfirm
+
+      - name: Smoke test the exe
+        shell: pwsh
+        run: |
+          $env:AGENT_STATE_DIR = "$env:RUNNER_TEMP\agent-state"
+          $proc = Start-Process backend\dist\LANSentinelScanner.exe -PassThru
+          try {
+            $status = $null
+            for ($i = 0; $i -lt 30 -and -not $status; $i++) {
+              Start-Sleep -Seconds 1
+              try { $status = Invoke-RestMethod http://127.0.0.1:8765/agent/status } catch {}
+            }
+            if (-not $status) { throw "The packaged scanner never answered on port 8765" }
+            Write-Host "Scanner answered: $($status.agent) v$($status.version)"
+          } finally {
+            Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+          }
+
+      - name: Publish to the scanner-latest release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $exe = "backend\dist\LANSentinelScanner.exe"
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  LANSentinelScanner.exe" | Out-File -Encoding ascii backend\dist\LANSentinelScanner.exe.sha256
+
+          $notes = @"
+          Ready-to-run LAN Sentinel Scanner for Windows. Rebuilt automatically from ``main`` (commit $env:GITHUB_SHA).
+
+          1. Download LANSentinelScanner.exe and open it.
+          2. If Windows shows "Windows protected your PC", click **More info** then **Run anyway** (the exe is not code-signed yet).
+          3. Enter the pairing code it shows in the web app, then click **Scan My Network**.
+
+          SHA-256: ``$hash``
+          "@
+
+          gh release view scanner-latest *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create scanner-latest --title "LAN Sentinel Scanner for Windows" --notes $notes --target $env:GITHUB_SHA
+          } else {
+            gh release edit scanner-latest --notes $notes
+          }
+          gh release upload scanner-latest $exe backend\dist\LANSentinelScanner.exe.sha256 --clobber

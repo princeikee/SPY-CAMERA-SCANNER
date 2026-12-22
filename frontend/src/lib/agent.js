@@ -192,7 +192,20 @@ export async function cancelScan(port, scanId) {
   });
 }
 
+const REPO_URL = "https://github.com/princeikee/SPY-CAMERA-SCANNER";
+
 export const DOWNLOAD = {
-  repo: "https://github.com/princeikee/spy",
+  repo: REPO_URL,
+  // Rebuilt and re-uploaded by .github/workflows/build-agent.yml on every
+  // backend change; the tag is fixed so this URL never changes.
+  windowsExe: `${REPO_URL}/releases/download/scanner-latest/LANSentinelScanner.exe`,
+  windowsExeName: "LANSentinelScanner.exe",
   command: "python backend/agent.py",
 };
+
+/** The packaged scanner is Windows-only; other systems run it from source. */
+export function isWindows() {
+  if (typeof navigator === "undefined") return false;
+  const platform = navigator.userAgentData?.platform || navigator.platform || "";
+  return /win/i.test(platform) || /Windows/i.test(navigator.userAgent || "");
+}

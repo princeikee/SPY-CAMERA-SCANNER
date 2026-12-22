@@ -111,3 +111,7 @@ __pycache__/
 .venv/
 venv/
 .pytest_cache/
+
+# PyInstaller output for the Windows scanner exe
+backend/build/
+backend/dist/

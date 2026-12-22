@@ -232,6 +232,25 @@ host it runs on can scan a LAN at all.
 
 ### Running the local scanner agent
 
+**Windows: no install needed.** Download
+[`LANSentinelScanner.exe`](https://github.com/princeikee/SPY-CAMERA-SCANNER/releases/download/scanner-latest/LANSentinelScanner.exe)
+(the website's **Download Scanner for Windows** button links here) and open it.
+It is not code-signed yet, so Windows SmartScreen asks first: click **More
+info → Run anyway**.
+
+The exe is built by [`.github/workflows/build-agent.yml`](.github/workflows/build-agent.yml)
+on every push to `main` that touches `backend/`, which runs the tests,
+smoke-tests the exe, and re-uploads it to the `scanner-latest` release. To
+build it yourself:
+
+```bash
+cd backend
+pip install -r requirements-build.txt
+pyinstaller lan_sentinel.spec --noconfirm   # -> dist/LANSentinelScanner.exe
+```
+
+**macOS / Linux, or from source:**
+
 ```bash
 cd backend
 pip install -r requirements.txt
